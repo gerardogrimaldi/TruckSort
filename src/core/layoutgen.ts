@@ -361,6 +361,36 @@ function placeTrucks(path: Path, count: number, rng: Rng): TruckSpot[] | null {
   return chosen.length >= count ? chosen : null;
 }
 
+/**
+ * Shift the whole composition (belt + trucks) so its bounding box sits in the middle of the
+ * play area. A wrapped belt stays pinned on the axis where it leaves the screen
+ * (its ends must stay past those edges).
+ */
+function centerLayout(pts: Pt[], closed: boolean, tunnelLen: number, path: Path, trucks: TruckSpot[]): Layout {
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  const add = (x: number, y: number, m: number) => {
+    x0 = Math.min(x0, x - m); x1 = Math.max(x1, x + m);
+    y0 = Math.min(y0, y - m); y1 = Math.max(y1, y + m);
+  };
+  for (const s of samplesOf(path, 4)) if (s.visible) add(s.x, s.y, BELT_HALF);
+  for (const tr of trucks) for (const c of truckCorners(tr)) add(c.x, c.y, 0);
+  // clip to the play area (wrapped belts run past the edges)
+  x0 = Math.max(x0, L); x1 = Math.min(x1, R); y0 = Math.max(y0, T); y1 = Math.min(y1, B);
+  let lockX = false;
+  let lockY = false;
+  if (!closed) {
+    for (const e of [pts[0], pts[pts.length - 1]]) {
+      if (e.x <= L || e.x >= R) lockX = true;
+      if (e.y <= T || e.y >= B) lockY = true;
+    }
+  }
+  const dx = lockX ? 0 : Math.round((L + R) / 2 - (x0 + x1) / 2);
+  const dy = lockY ? 0 : Math.round((T + B) / 2 - (y0 + y1) / 2);
+  if (dx === 0 && dy === 0) return { path, trucks };
+  const moved = buildPath(pts.map((p) => ({ x: p.x + dx, y: p.y + dy })), closed, CORNER_R, tunnelLen);
+  return { path: moved, trucks: trucks.map((tr) => ({ ...tr, x: tr.x + dx, y: tr.y + dy })) };
+}
+
 // ---------------------------------------------------------------- entry point
 
 export function generateLayout(seed: number, truckCount: number, kinds?: ShapeKind[]): Layout & { kind: ShapeKind } {
@@ -396,7 +426,7 @@ export function generateLayout(seed: number, truckCount: number, kinds?: ShapeKi
     const trucks = placeTrucks(path, truckCount, rng);
     if (!trucks) continue;
     void pointInPoly;
-    return { path, trucks, kind };
+    return { ...centerLayout(pts, closed, tunnelLen, path, trucks), kind };
   }
   throw new Error(`could not generate a layout for seed ${seed} with ${truckCount} trucks`);
 }

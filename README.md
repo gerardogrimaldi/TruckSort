@@ -14,5 +14,8 @@ npm run sim      # bot plays every level headlessly and reports win/lose
 npm run build    # static build in dist/
 ```
 
+Play online: https://gerardogrimaldi.github.io/TruckSort/ — every push to `main` is
+built and published by `.github/workflows/deploy.yml` (GitHub Pages, source: GitHub Actions).
+
 ## Controls
 Tap the front crate of a column to pour it onto the ring. Restart button top-right.

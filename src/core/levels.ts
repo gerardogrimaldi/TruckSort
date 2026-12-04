@@ -1,4 +1,5 @@
 ﻿import { mulberry32, shuffle } from './rng.ts';
+import { generateLayout } from './layoutgen.ts';
 import type { Color, LevelDef } from './types.ts';
 
 export const CAPACITY = 4;
@@ -6,7 +7,7 @@ export const CAPACITY = 4;
 export interface GenOptions {
   colors: number; // = number of boxes (max 7 fit the loop; palette has 9)
   slots: number; // loop capacity in blocks
-  speed: number; // revolutions per second
+  speed: number; // belt speed, px per second
   /** extra empty boxes (more breathing room) */
   empties?: number;
 }
@@ -27,19 +28,20 @@ export function generateLevel(name: string, seed: number, o: GenOptions): LevelD
     const tooEasy = boxes.some((b) => b.every((c) => c === b[0]) || (b[3] === b[2] && b[2] === b[1]));
     if (tooEasy && attempt < 50) continue;
     for (let e = 0; e < (o.empties ?? 0); e++) boxes.push([]);
-    return { name, colors: o.colors, capacity: CAPACITY, boxes, slots: o.slots, speed: o.speed };
+    const layout = generateLayout(seed, boxes.length);
+    return { name, colors: o.colors, capacity: CAPACITY, boxes, slots: o.slots, speed: o.speed, layout };
   }
 }
 
 const CURATED: [string, number, GenOptions][] = [
-  ['Warm up', 21, { colors: 3, slots: 6, speed: 0.176 }],
-  ['Four boxes', 22, { colors: 4, slots: 6, speed: 0.192 }],
-  ['Five boxes', 23, { colors: 5, slots: 6, speed: 0.2 }],
-  ['Less room', 24, { colors: 5, slots: 5, speed: 0.208 }],
-  ['Six boxes', 25, { colors: 6, slots: 7, speed: 0.216 }],
-  ['Squeeze', 26, { colors: 6, slots: 6, speed: 0.224 }],
-  ['Seven boxes', 27, { colors: 7, slots: 8, speed: 0.232 }],
-  ['Tight loop', 28, { colors: 7, slots: 7, speed: 0.24 }],
+  ['Warm up', 21, { colors: 3, slots: 6, speed: 334 }],
+  ['Four boxes', 22, { colors: 4, slots: 6, speed: 365 }],
+  ['Five boxes', 23, { colors: 5, slots: 6, speed: 380 }],
+  ['Less room', 24, { colors: 5, slots: 5, speed: 395 }],
+  ['Six boxes', 25, { colors: 6, slots: 7, speed: 410 }],
+  ['Squeeze', 26, { colors: 6, slots: 6, speed: 426 }],
+  ['Seven boxes', 27, { colors: 7, slots: 8, speed: 441 }],
+  ['Tight loop', 28, { colors: 7, slots: 7, speed: 456 }],
 ];
 
 export const LEVEL_COUNT = CURATED.length;
@@ -50,5 +52,5 @@ export function getLevel(index: number): LevelDef {
     const [name, seed, opts] = CURATED[index];
     return generateLevel(name, seed, opts);
   }
-  return generateLevel(`Endless ${index + 1}`, 1000 + index, { colors: 7, slots: 7, speed: 0.24 });
+  return generateLevel(`Endless ${index + 1}`, 1000 + index, { colors: 7, slots: 7, speed: 456 });
 }

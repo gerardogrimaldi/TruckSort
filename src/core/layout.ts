@@ -1,38 +1,76 @@
-import { Track } from './track.ts';
+import type { Path, Pt } from './path.ts';
 
-/** Shared board geometry (logical 420x840 portrait space) used by rules and renderer. */
+/** Shared geometry (logical 420x840 portrait space) used by rules, generator and renderer. */
 export const VIEW_W = 420;
 export const VIEW_H = 840;
+/** play area (below the HUD); tracks that "leave the screen" leave this rectangle */
+export const PLAY = { x: 0, y: 66, w: VIEW_W, h: VIEW_H - 66 };
 
-/** half-width of the belt the blocks ride on */
-export const BELT_HALF = 19;
+/** half-width of the belt */
+export const BELT_HALF = 16;
+/** gap between the belt edge and a truck's open back */
+export const BACK_GAP = 5;
 
-export const RING = { cx: VIEW_W / 2, cy: 455, w: 364, h: 690, r: 64 };
+/** truck footprint: cargo bed + cab, width across */
+export const CARGO_LEN = 138;
+export const CAB_LEN = 34;
+export const TRUCK_LEN = CARGO_LEN + CAB_LEN;
+export const TRUCK_W = 52;
 
-/** boxes are stacked vertically inside the loop */
-export const BOX_AREA = { top: RING.cy - RING.h / 2 + 50, bottom: RING.cy + RING.h / 2 - 50, w: 226 };
-/** the truck cab in front (left) of the cargo bed */
-export const CAB_W = 44;
-
-export function makeTrack(): Track {
-  return new Track(RING.cx, RING.cy, RING.w, RING.h, RING.r);
+/**
+ * Where a truck is parked. Its local frame: origin at the middle of the open back,
+ * local +x points from the back toward the belt, the truck body extends along -x.
+ */
+export interface TruckSpot {
+  /** belt position (track t) right outside its open back */
+  t: number;
+  x: number;
+  y: number;
+  /** world angle of local +x */
+  angle: number;
 }
 
-/** one compartment (block space) inside a box; k = 0 is the bottom (leftmost) */
-export function compartmentRect(index: number, count: number, k: number, capacity: number): { x: number; y: number; w: number; h: number } {
-  const r = boxRect(index, count);
-  const pad = 9;
-  const gap = 5;
-  const w = (r.w - pad * 2 - (capacity - 1) * gap) / capacity;
-  return { x: r.x + pad + k * (w + gap), y: r.y + pad, w, h: r.h - pad * 2 };
+export interface Layout {
+  path: Path;
+  trucks: TruckSpot[];
 }
 
-export function boxRect(index: number, count: number): { x: number; y: number; w: number; h: number } {
-  const rowH = Math.min(104, (BOX_AREA.bottom - BOX_AREA.top) / count);
-  const total = rowH * count;
-  const y0 = (BOX_AREA.top + BOX_AREA.bottom) / 2 - total / 2;
-  const h = rowH - 18;
-  // cargo bed pushed right so its open back sits against the belt; the cab sits in front of it
-  const right = RING.cx + RING.w / 2 - BELT_HALF - 12;
-  return { x: right - BOX_AREA.w, y: y0 + index * rowH + 9, w: BOX_AREA.w, h };
+export function toWorld(s: TruckSpot, p: Pt): Pt {
+  const c = Math.cos(s.angle);
+  const n = Math.sin(s.angle);
+  return { x: s.x + p.x * c - p.y * n, y: s.y + p.x * n + p.y * c };
+}
+
+export function toLocal(s: TruckSpot, p: Pt): Pt {
+  const dx = p.x - s.x;
+  const dy = p.y - s.y;
+  const c = Math.cos(s.angle);
+  const n = Math.sin(s.angle);
+  return { x: dx * c + dy * n, y: -dx * n + dy * c };
+}
+
+/** cargo bed rectangle in truck-local coordinates */
+export const CARGO = { x: -CARGO_LEN, y: -TRUCK_W / 2, w: CARGO_LEN, h: TRUCK_W };
+
+/** compartment k (0 = front, next to the cab) in truck-local coordinates */
+export function compartmentLocal(k: number, capacity: number): { x: number; y: number; w: number; h: number } {
+  const pad = 7;
+  const gap = 4;
+  const backWall = 8; // the open back strip
+  const w = (CARGO_LEN - pad - backWall - (capacity - 1) * gap) / capacity;
+  return { x: CARGO.x + pad + k * (w + gap), y: CARGO.y + pad, w, h: TRUCK_W - pad * 2 };
+}
+
+/** corners of a truck's full footprint (with a small margin) in world space */
+export function truckCorners(s: TruckSpot, margin = 0): Pt[] {
+  const x0 = -TRUCK_LEN - margin;
+  const x1 = margin;
+  const y0 = -TRUCK_W / 2 - margin;
+  const y1 = TRUCK_W / 2 + margin;
+  return [
+    { x: x0, y: y0 },
+    { x: x1, y: y0 },
+    { x: x1, y: y1 },
+    { x: x0, y: y1 },
+  ].map((p) => toWorld(s, p));
 }

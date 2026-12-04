@@ -25,7 +25,9 @@ const canvas = document.getElementById('game') as HTMLCanvasElement;
 const ctx = canvas.getContext('2d')!;
 const renderer = new Renderer();
 
-let levelIndex = loadLevel();
+// ?level=N (1-based) jumps straight to a level, handy for testing layouts
+const urlLevel = Number(new URLSearchParams(location.search).get('level'));
+let levelIndex = Number.isFinite(urlLevel) && urlLevel >= 1 ? urlLevel - 1 : loadLevel();
 let game = new Game(getLevel(levelIndex));
 
 let dpr = 1;

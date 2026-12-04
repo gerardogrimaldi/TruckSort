@@ -1,3 +1,5 @@
+import type { Layout } from './layout.ts';
+
 export type Color = number; // index into the palette
 
 /** One mini cube. Every cube is its own object on the track. */
@@ -46,8 +48,10 @@ export interface LevelDef {
   boxes: Color[][];
   /** track capacity, measured in blocks (each block = CUBES cubes) */
   slots: number;
-  /** loop revolutions per second */
+  /** belt speed in px per second */
   speed: number;
+  /** track shape and where each truck is parked */
+  layout: Layout;
 }
 
 export type Status = 'playing' | 'won' | 'lost';

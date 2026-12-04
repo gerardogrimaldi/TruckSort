@@ -26,6 +26,17 @@ the loop; blocks ride around and drop into any box whose top color matches. Sort
 5. **Sorted:** a box with 48 cubes (4×12) of one color closes its lid.
 6. **Win:** all boxes sorted, track empty. **Lose ("jam"):** track full and nothing drops for a lap.
 
+## Level layouts (generator — `src/core/layoutgen.ts`)
+Each level gets its own track + truck arrangement, seeded by the level so it never changes:
+- **Track shapes:** rounded rectangle; L/U/T outlines (rectangle with 1–2 notches, traced);
+  closed serpentine (zigzag + return spine); open line that leaves one screen edge and re-enters
+  from another (any edge pair, hidden tunnel in between); wrapping serpentine.
+- **Trucks:** parked beside the belt at any rotation, inside or outside, on straights or bends,
+  always with the open back facing the belt; never overlapping the belt, each other or the edge.
+- If a shape can't fit all trucks, the generator tries another one (up to 400 attempts).
+- Belt speed is in px/s, so long and short tracks move at the same visual speed.
+- `?level=N` in the URL jumps to a level (for testing layouts).
+
 Strategy: dump runs that already have a home; uncover colors that are riding the loop;
 emptying a box creates a free container.
 

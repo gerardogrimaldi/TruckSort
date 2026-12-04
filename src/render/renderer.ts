@@ -1,7 +1,21 @@
 import type { Game } from '../core/game.ts';
 import { CUBES } from '../core/game.ts';
-import { BELT_HALF, boxRect, CAB_W, compartmentRect, makeTrack, RING, VIEW_H, VIEW_W } from '../core/layout.ts';
-import type { Pt } from '../core/track.ts';
+import {
+  BELT_HALF,
+  CAB_LEN,
+  CARGO,
+  CARGO_LEN,
+  compartmentLocal,
+  PLAY,
+  toLocal,
+  toWorld,
+  TRUCK_LEN,
+  TRUCK_W,
+  VIEW_H,
+  VIEW_W,
+} from '../core/layout.ts';
+import type { TruckSpot } from '../core/layout.ts';
+import type { Path, Pt } from '../core/path.ts';
 import type { Color } from '../core/types.ts';
 
 export { VIEW_H, VIEW_W };
@@ -28,11 +42,12 @@ const COLS = 3;
 const ROWS = CUBES / COLS;
 const LID_TIME = 0.3;
 /** half-size of a cube on the belt (about 2-3 across) */
-const BELT_CUBE = BELT_HALF * 0.4;
+const BELT_CUBE = BELT_HALF * 0.42;
 
 export type Action = { kind: 'tap'; box: number } | { kind: 'restart' } | { kind: 'next' };
 
 interface Hit {
+  spot?: TruckSpot;
   x: number;
   y: number;
   w: number;
@@ -52,7 +67,6 @@ interface Burst {
 }
 
 export class Renderer {
-  readonly track = makeTrack();
   private hits: Hit[] = [];
   private last = 0;
   private game: Game | null = null;
@@ -66,7 +80,9 @@ export class Renderer {
   hitTest(x: number, y: number): Action | null {
     for (let i = this.hits.length - 1; i >= 0; i--) {
       const h = this.hits[i];
-      if (x >= h.x && x <= h.x + h.w && y >= h.y && y <= h.y + h.h) return h.action;
+      // trucks are rotated: test in the truck's own frame
+      const p = h.spot ? toLocal(h.spot, { x, y }) : { x, y };
+      if (p.x >= h.x && p.x <= h.x + h.w && p.y >= h.y && p.y <= h.y + h.h) return h.action;
     }
     return null;
   }
@@ -92,36 +108,37 @@ export class Renderer {
 
   // ---------- geometry helpers ----------
 
+  private path(game: Game): Path {
+    return game.level.layout.path;
+  }
+
+  private spot(game: Game, j: number): TruckSpot {
+    return game.level.layout.trucks[j];
+  }
+
   private cubeSize(game: Game): number {
-    const r = compartmentRect(0, game.boxes.length, 0, game.level.capacity);
+    const r = compartmentLocal(0, game.level.capacity);
     return Math.min(r.w / COLS, r.h / ROWS) * 0.42;
   }
 
-  /** where stack index `index` of box j sits inside its compartment */
-  private cellPos(game: Game, j: number, index: number): Pt {
+  /** where stack index `index` of a box sits, in that truck's local frame */
+  private cellLocal(game: Game, index: number): Pt {
     const comp = Math.floor(index / CUBES);
     const cell = index % CUBES;
-    const r = compartmentRect(j, game.boxes.length, comp, game.level.capacity);
+    const r = compartmentLocal(comp, game.level.capacity);
     const col = cell % COLS;
     const row = Math.floor(cell / COLS);
-    const jx = Math.sin(cell * 12.9 + comp * 3.1) * 1.2;
-    const jy = Math.cos(cell * 7.3 + j) * 0.8;
+    const jx = Math.sin(cell * 12.9 + comp * 3.1) * 0.8;
+    const jy = Math.cos(cell * 7.3) * 0.6;
     return { x: r.x + ((col + 0.5) * r.w) / COLS + jx, y: r.y + r.h - ((row + 0.5) * r.h) / ROWS + jy };
   }
 
-  private normal(t: number): Pt {
-    const a = this.track.point(t);
-    const b = this.track.point(t + 0.002);
-    const len = Math.hypot(b.x - a.x, b.y - a.y) || 1;
-    return { x: -(b.y - a.y) / len, y: (b.x - a.x) / len };
-  }
-
-  /** a cube's spot on the belt at track t */
-  private beltPos(t: number, lat: number): Pt {
-    const a = this.track.point(t);
-    const n = this.normal(t);
+  /** a cube's spot on the belt at track t (lat -1..1 across the belt) */
+  private beltPos(path: Path, t: number, lat: number): Pt & { visible: boolean } {
+    const a = path.point(t);
+    const n = path.normal(t);
     const l = lat * (BELT_HALF - BELT_CUBE);
-    return { x: a.x + n.x * l, y: a.y + n.y * l };
+    return { x: a.x + n.x * l, y: a.y + n.y * l, visible: a.visible };
   }
 
   // ---------- frame ----------
@@ -139,26 +156,28 @@ export class Renderer {
 
     if (game.status === 'won' && this.wonAt === null) this.wonAt = now;
 
-    this.drawHud(ctx, game, levelIndex);
-    this.drawLoop(ctx, game);
-    this.drawBoxes(ctx, game, now);
+    // everything on the board is clipped to the play area: belts that leave the screen get cut
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(PLAY.x, PLAY.y, PLAY.w, PLAY.h);
+    ctx.clip();
+    this.drawBelt(ctx, game);
+    this.drawTrucks(ctx, game, now);
     this.drawMovers(ctx, game);
     this.drawTrackCubes(ctx, game);
     this.drawBursts(ctx, game, dt);
-    const departed = this.wonAt !== null && now > this.wonAt + this.departTime(game, game.boxes.length);
+    ctx.restore();
+
+    this.drawHud(ctx, game, levelIndex);
+    const departed = this.wonAt !== null && now > this.wonAt + 0.45 + game.boxes.length * 0.14 + 1.0;
     if (game.status === 'lost' || departed) this.drawOverlay(ctx, game);
   }
 
-  /** seconds after winning until truck j has driven off */
-  private departTime(_game: Game, j: number): number {
-    return 0.45 + j * 0.14 + 1.0;
-  }
-
-  /** horizontal drive-off offset for truck j once the level is won */
+  /** forward drive-off distance for truck j once the level is won */
   private driveOff(j: number, now: number): number {
     if (this.wonAt === null) return 0;
     const u = Math.max(0, (now - this.wonAt - 0.45 - j * 0.14) / 1.0);
-    return -Math.pow(u, 2.2) * 560;
+    return Math.pow(u, 2.2) * 700;
   }
 
   private drawHud(ctx: CanvasRenderingContext2D, game: Game, levelIndex: number): void {
@@ -187,87 +206,106 @@ export class Renderer {
     this.hits.push({ x: VIEW_W - 104, y: 6, w: 96, h: 54, action: { kind: 'restart' } });
   }
 
-  private drawLoop(ctx: CanvasRenderingContext2D, game: Game): void {
-    const rr = (inset: number) => {
-      ctx.beginPath();
-      ctx.roundRect(RING.cx - RING.w / 2 - inset, RING.cy - RING.h / 2 - inset, RING.w + inset * 2, RING.h + inset * 2, Math.max(6, RING.r + inset));
-    };
-    ctx.fillStyle = 'rgba(0,0,0,0.25)';
-    rr(BELT_HALF + 8);
-    ctx.fill();
-    ctx.fillStyle = '#5b51b8';
-    rr(BELT_HALF + 5);
-    ctx.fill();
-    ctx.fillStyle = '#3b347f';
-    rr(BELT_HALF);
-    ctx.fill();
-    ctx.fillStyle = '#5b51b8';
-    rr(-BELT_HALF + 2);
-    ctx.fill();
-    ctx.fillStyle = '#232650';
-    rr(-BELT_HALF - 3);
-    ctx.fill();
+  /** stroke the visible part of the belt path (tunnels are skipped) */
+  private tracePath(ctx: CanvasRenderingContext2D, path: Path): void {
+    ctx.beginPath();
+    let pen = false;
+    for (const p of path.pieces) {
+      if (p.kind === 'tunnel') {
+        pen = false;
+        continue;
+      }
+      if (p.kind === 'line') {
+        if (!pen) ctx.moveTo(p.a.x, p.a.y);
+        ctx.lineTo(p.b.x, p.b.y);
+      } else {
+        const sx = p.c.x + p.r * Math.cos(p.a0);
+        const sy = p.c.y + p.r * Math.sin(p.a0);
+        if (!pen) ctx.moveTo(sx, sy);
+        ctx.arc(p.c.x, p.c.y, p.r, p.a0, p.a0 + p.sweep, p.sweep < 0);
+      }
+      pen = true;
+    }
+    if (path.pieces.every((p) => p.kind !== 'tunnel')) ctx.closePath();
+  }
 
-    ctx.strokeStyle = 'rgba(255,255,255,0.06)';
-    ctx.lineWidth = 3;
+  private drawBelt(ctx: CanvasRenderingContext2D, game: Game): void {
+    const path = this.path(game);
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'butt';
+    const layers: [number, string][] = [
+      [BELT_HALF * 2 + 16, 'rgba(0,0,0,0.25)'],
+      [BELT_HALF * 2 + 10, '#5b51b8'],
+      [BELT_HALF * 2, '#3b347f'],
+    ];
+    for (const [w, color] of layers) {
+      ctx.lineWidth = w;
+      ctx.strokeStyle = color;
+      this.tracePath(ctx, path);
+      ctx.stroke();
+    }
+    // chevrons drifting with the belt
+    ctx.strokeStyle = 'rgba(255,255,255,0.07)';
+    ctx.lineWidth = 2.5;
     ctx.lineCap = 'round';
-    const marks = 56;
-    for (let i = 0; i < marks; i++) {
-      const t = (game.phase + i / marks) % 1;
-      const p = this.track.point(t);
-      const q = this.track.point(t + 0.003);
+    const step = 30;
+    const n = Math.floor(path.length / step);
+    for (let i = 0; i < n; i++) {
+      const t = (game.phase + i / n) % 1;
+      const p = path.point(t);
+      if (!p.visible) continue;
+      const tg = path.tangent(t);
       ctx.save();
       ctx.translate(p.x, p.y);
-      ctx.rotate(Math.atan2(q.y - p.y, q.x - p.x));
+      ctx.rotate(Math.atan2(tg.y, tg.x));
       ctx.beginPath();
-      ctx.moveTo(-4, -7);
+      ctx.moveTo(-3, -6);
       ctx.lineTo(3, 0);
-      ctx.lineTo(-4, 7);
+      ctx.lineTo(-3, 6);
       ctx.stroke();
       ctx.restore();
     }
     ctx.lineCap = 'butt';
   }
 
-  private drawBoxes(ctx: CanvasRenderingContext2D, game: Game, now: number): void {
+  private drawTrucks(ctx: CanvasRenderingContext2D, game: Game, now: number): void {
     const cap = game.level.capacity;
-    const n = game.boxes.length;
     const cs = this.cubeSize(game);
-    // stack slots currently being walked into (drawn as movers, not in place)
     const walking = new Set<string>();
     for (const m of game.movers) if (m.kind === 'in') walking.add(`${m.box}:${m.index}`);
 
-    for (let j = 0; j < n; j++) {
+    for (let j = 0; j < game.boxes.length; j++) {
       const b = game.boxes[j];
-      const r = boxRect(j, n);
-      const cx = r.x + r.w / 2;
-      const cy = r.y + r.h / 2;
+      const s = this.spot(game, j);
 
       // the back gate waits until every cube has walked in
       if (b.closing !== null && !this.lidStart.has(j) && !game.movers.some((m) => m.box === j)) this.lidStart.set(j, now);
       const lidU = this.lidStart.has(j) ? Math.min(1, (now - this.lidStart.get(j)!) / LID_TIME) : 0;
       if (lidU >= 1 && !this.burstDone.has(j)) {
         this.burstDone.add(j);
-        this.burst(r.x + r.w, cy, b.cubes[0] ?? 0);
+        const p = toWorld(s, { x: 0, y: 0 });
+        this.burst(p.x, p.y, b.cubes[0] ?? 0);
       }
 
       const bt = now - this.bounce[j];
       const sq = bt >= 0 && bt < 0.45 ? Math.sin(bt * 22) * Math.exp(-bt * 9) * 0.07 : 0;
       const drive = this.driveOff(j, now);
-      // engine shake while pulling away
-      const shake = this.wonAt !== null && drive > -2 && now > this.wonAt + 0.2 ? Math.sin(now * 70 + j) * 0.8 : 0;
-      ctx.save();
-      ctx.translate(drive, shake);
-      ctx.translate(cx, cy);
-      ctx.scale(1 + sq, 1 - sq);
-      ctx.translate(-cx, -cy);
+      const shake = this.wonAt !== null && now > this.wonAt + 0.2 && drive < 2 ? Math.sin(now * 70 + j) * 0.8 : 0;
 
-      drawTruck(ctx, r, b.closing !== null && lidU >= 1);
+      ctx.save();
+      ctx.translate(s.x, s.y);
+      ctx.rotate(s.angle);
+      ctx.translate(-drive, shake); // drive forward = local -x
+      const mid = -TRUCK_LEN / 2;
+      ctx.translate(mid, 0);
+      ctx.scale(1 + sq, 1 - sq);
+      ctx.translate(-mid, 0);
+
+      drawTruck(ctx, b.closing !== null && lidU >= 1);
 
       for (let k = 0; k < cap; k++) {
-        const c = compartmentRect(j, n, k, cap);
-        fillRound(ctx, c.x, c.y, c.w, c.h, 7, '#2e2775');
-        // a compartment that is full of one color and settled reads as one solid block
+        const c = compartmentLocal(k, cap);
+        fillRound(ctx, c.x, c.y, c.w, c.h, 5, '#2e2775');
         const lo = k * CUBES;
         const hi = lo + CUBES;
         let settled = b.cubes.length >= hi;
@@ -278,96 +316,99 @@ export class Renderer {
         }
         for (let i = lo; i < Math.min(hi, b.cubes.length); i++) {
           if (walking.has(`${j}:${i}`)) continue;
-          const p = this.cellPos(game, j, i);
+          const p = this.cellLocal(game, i);
           cube(ctx, p.x, p.y, cs, 0, b.cubes[i]);
         }
       }
 
       if (lidU > 0) {
-        // back gate slides down over the opening; the full cargo stays visible
+        // back gate slides across the opening; the full cargo stays visible
         const e = 1 - Math.pow(1 - lidU, 3);
-        const gh = (r.h - 8) * e;
-        fillRound(ctx, r.x + r.w - 10, r.y + 4, 16, gh, 4, '#a79cff');
-        for (let y = r.y + 10; y < r.y + 4 + gh - 4; y += 7) {
+        const gh = (TRUCK_W - 8) * e;
+        fillRound(ctx, -9, -TRUCK_W / 2 + 4, 12, gh, 3, '#a79cff');
+        for (let y = -TRUCK_W / 2 + 9; y < -TRUCK_W / 2 + gh; y += 6) {
           ctx.fillStyle = 'rgba(60,50,140,0.35)';
-          ctx.fillRect(r.x + r.w - 8, y, 12, 2);
+          ctx.fillRect(-7, y, 8, 1.5);
         }
       }
       ctx.restore();
 
       if (b.cubes.length > 0 && b.closing === null && game.status === 'playing') {
-        this.hits.push({ x: r.x - 10, y: r.y - 6, w: r.w + 20, h: r.h + 12, action: { kind: 'tap', box: j } });
+        this.hits.push({ spot: s, x: -TRUCK_LEN - 6, y: -TRUCK_W / 2 - 6, w: TRUCK_LEN + 12, h: TRUCK_W + 12, action: { kind: 'tap', box: j } });
       }
     }
   }
 
-  /** cubes walking inside a box: along their row ↔ the open back ↔ the belt */
+  /** cubes walking inside a truck: along their row ↔ the open back ↔ the belt */
   private drawMovers(ctx: CanvasRenderingContext2D, game: Game): void {
     const cs = this.cubeSize(game);
+    const path = this.path(game);
     for (const m of game.movers) {
-      const r = boxRect(m.box, game.boxes.length);
-      const cell = this.cellPos(game, m.box, m.index);
-      const back = { x: r.x + r.w + 4, y: cell.y };
-      const belt = this.beltPos(game.backs[m.box], m.cube.lat);
-      const path = m.kind === 'out' ? [cell, back, belt] : [belt, back, cell];
+      const s = this.spot(game, m.box);
+      const cellL = this.cellLocal(game, m.index);
+      const cell = toWorld(s, cellL);
+      const back = toWorld(s, { x: 2, y: cellL.y });
+      const belt = this.beltPos(path, game.backs[m.box], m.cube.lat);
+      const pts = m.kind === 'out' ? [cell, back, belt] : [belt, back, cell];
       const u = Math.min(1, m.u);
-      const l1 = Math.hypot(path[1].x - path[0].x, path[1].y - path[0].y);
-      const l2 = Math.hypot(path[2].x - path[1].x, path[2].y - path[1].y);
+      const l1 = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+      const l2 = Math.hypot(pts[2].x - pts[1].x, pts[2].y - pts[1].y);
       const d = u * (l1 + l2);
       let p: Pt;
       if (d <= l1) {
         const f = l1 ? d / l1 : 1;
-        p = { x: path[0].x + (path[1].x - path[0].x) * f, y: path[0].y + (path[1].y - path[0].y) * f };
+        p = { x: pts[0].x + (pts[1].x - pts[0].x) * f, y: pts[0].y + (pts[1].y - pts[0].y) * f };
       } else {
         const f = l2 ? (d - l1) / l2 : 1;
-        p = { x: path[1].x + (path[2].x - path[1].x) * f, y: path[1].y + (path[2].y - path[1].y) * f };
+        p = { x: pts[1].x + (pts[2].x - pts[1].x) * f, y: pts[1].y + (pts[2].y - pts[1].y) * f };
       }
       const onBelt = m.kind === 'out' ? u : 1 - u;
-      cube(ctx, p.x, p.y, cs + (BELT_CUBE - cs) * onBelt, 0, m.cube.color);
+      cube(ctx, p.x, p.y, cs + (BELT_CUBE - cs) * onBelt, s.angle, m.cube.color);
     }
   }
 
-  /** every cube on the belt, each on its own; neighbors nudge each other apart */
+  /** every visible cube on the belt, each on its own; neighbors nudge each other apart */
   private drawTrackCubes(ctx: CanvasRenderingContext2D, game: Game): void {
-    const cubes = game.track;
-    const pos: Pt[] = cubes.map((c) => this.beltPos(game.cubeT(c), c.lat));
+    const path = this.path(game);
+    const items = game.track
+      .map((c) => ({ c, t: game.cubeT(c), p: this.beltPos(path, game.cubeT(c), c.lat) }))
+      .filter((it) => it.p.visible);
     const minD = BELT_CUBE * 2.1;
     for (let iter = 0; iter < 2; iter++) {
-      for (let a = 0; a < pos.length; a++) {
-        for (let b = a + 1; b < pos.length; b++) {
-          const dx = pos[b].x - pos[a].x;
-          const dy = pos[b].y - pos[a].y;
+      for (let a = 0; a < items.length; a++) {
+        for (let b = a + 1; b < items.length; b++) {
+          const pa = items[a].p;
+          const pb = items[b].p;
+          const dx = pb.x - pa.x;
+          const dy = pb.y - pa.y;
           const d2 = dx * dx + dy * dy;
           if (d2 >= minD * minD) continue;
           const d = Math.sqrt(d2) || 0.01;
           const push = (minD - d) / 2;
           const nx = d2 > 0 ? dx / d : 1;
           const ny = d2 > 0 ? dy / d : 0;
-          pos[a].x -= nx * push;
-          pos[a].y -= ny * push;
-          pos[b].x += nx * push;
-          pos[b].y += ny * push;
+          pa.x -= nx * push;
+          pa.y -= ny * push;
+          pb.x += nx * push;
+          pb.y += ny * push;
         }
       }
-      // keep them between the rails
-      for (let i = 0; i < pos.length; i++) {
-        const t = game.cubeT(cubes[i]);
-        const a = this.track.point(t);
-        const n = this.normal(t);
-        const lat = (pos[i].x - a.x) * n.x + (pos[i].y - a.y) * n.y;
+      for (const it of items) {
+        const a = path.point(it.t);
+        const n = path.normal(it.t);
+        const lat = (it.p.x - a.x) * n.x + (it.p.y - a.y) * n.y;
         const max = BELT_HALF - BELT_CUBE;
         if (Math.abs(lat) > max) {
           const over = lat - Math.sign(lat) * max;
-          pos[i].x -= n.x * over;
-          pos[i].y -= n.y * over;
+          it.p.x -= n.x * over;
+          it.p.y -= n.y * over;
         }
       }
     }
-    for (let i = 0; i < cubes.length; i++) {
-      const c = cubes[i];
-      const n = this.normal(game.cubeT(c));
-      const tilt = Math.sin(c.id * 91.7) * 0.4;
-      cube(ctx, pos[i].x, pos[i].y, BELT_CUBE, Math.atan2(n.x, -n.y) + tilt, c.color);
+    for (const it of items) {
+      const tg = path.tangent(it.t);
+      const tilt = Math.sin(it.c.id * 91.7) * 0.4;
+      cube(ctx, it.p.x, it.p.y, BELT_CUBE, Math.atan2(tg.y, tg.x) + tilt, it.c.color);
     }
   }
 
@@ -383,7 +424,7 @@ export class Renderer {
   }
 
   private drawBursts(ctx: CanvasRenderingContext2D, game: Game, dt: number): void {
-    const s = this.cubeSize(game);
+    const s = this.cubeSize(game) * 1.3;
     for (let i = this.bursts.length - 1; i >= 0; i--) {
       const b = this.bursts[i];
       b.life -= dt;
@@ -396,7 +437,7 @@ export class Renderer {
         continue;
       }
       ctx.globalAlpha = Math.min(1, b.life * 2);
-      cube(ctx, b.x, b.y, s * 0.9, b.rot, b.color);
+      cube(ctx, b.x, b.y, s, b.rot, b.color);
       ctx.globalAlpha = 1;
     }
   }
@@ -429,7 +470,7 @@ export class Renderer {
 function fillRound(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number, fill: string): void {
   ctx.fillStyle = fill;
   ctx.beginPath();
-  ctx.roundRect(x, y, w, h, r);
+  ctx.roundRect(x, y, w, h, Math.max(0, Math.min(r, w / 2, h / 2)));
   ctx.fill();
 }
 
@@ -439,66 +480,58 @@ function pill(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h:
   fillRound(ctx, x + 3, y + 3, w - 6, h - 6, 11, PANEL);
 }
 
-/** Top-down truck: cab in front (left), cargo bed with an open back (right), wheels out the sides. */
-function drawTruck(ctx: CanvasRenderingContext2D, r: { x: number; y: number; w: number; h: number }, sorted: boolean): void {
-  const cabX = r.x - CAB_W - 4;
+/**
+ * Top-down truck in its local frame: open back at x = 0 (facing the belt), cargo bed along -x,
+ * cab at the front (x = -TRUCK_LEN), wheels poking out the sides.
+ */
+function drawTruck(ctx: CanvasRenderingContext2D, sorted: boolean): void {
+  const W = TRUCK_W;
+  const y0 = -W / 2;
+  const cabX = -TRUCK_LEN;
   const wheel = (x: number) => {
-    fillRound(ctx, x, r.y - 5, 18, 9, 3, '#15142b');
-    fillRound(ctx, x, r.y + r.h - 4, 18, 9, 3, '#15142b');
-    fillRound(ctx, x + 4, r.y - 3, 10, 2, 1, '#3a3960');
-    fillRound(ctx, x + 4, r.y + r.h + 1, 10, 2, 1, '#3a3960');
+    fillRound(ctx, x, y0 - 4, 16, 8, 3, '#15142b');
+    fillRound(ctx, x, y0 + W - 4, 16, 8, 3, '#15142b');
   };
-  // shadow
-  fillRound(ctx, cabX, r.y + 8, r.w + CAB_W + 4, r.h, 16, 'rgba(0,0,0,0.33)');
-  // wheels (under the body, poking out the sides)
-  wheel(cabX + 10);
-  wheel(r.x + 22);
-  wheel(r.x + r.w - 46);
+  fillRound(ctx, cabX, y0 + 6, TRUCK_LEN, W, 12, 'rgba(0,0,0,0.33)'); // shadow
+  wheel(cabX + 9);
+  wheel(-CARGO_LEN + 16);
+  wheel(-36);
 
   // cab
-  fillRound(ctx, cabX, r.y + 3, CAB_W + 14, r.h - 6, 14, '#9488f2');
-  fillRound(ctx, cabX + 3, r.y + 6, CAB_W + 8, r.h - 12, 11, '#8073e6');
-  // windshield (facing forward = left) with a glint
-  const wy = r.y + 10;
-  const wh = r.h - 20;
-  fillRound(ctx, cabX + 6, wy, 14, wh, 6, '#9fd8ff');
-  fillRound(ctx, cabX + 8, wy + 3, 4, wh * 0.45, 2, 'rgba(255,255,255,0.7)');
-  // roof
-  fillRound(ctx, cabX + 23, wy + 2, CAB_W - 20, wh - 4, 6, '#9a8ff5');
-  // headlights + bumper
-  fillRound(ctx, cabX - 3, r.y + 8, 6, r.h - 16, 3, '#5a4fa8');
-  fillRound(ctx, cabX - 2, r.y + 9, 4, 8, 2, '#fff2b3');
-  fillRound(ctx, cabX - 2, r.y + r.h - 17, 4, 8, 2, '#fff2b3');
-  // mirrors
-  fillRound(ctx, cabX + 16, r.y - 2, 6, 6, 2, '#6457c8');
-  fillRound(ctx, cabX + 16, r.y + r.h - 4, 6, 6, 2, '#6457c8');
+  fillRound(ctx, cabX, y0 + 3, CAB_LEN + 10, W - 6, 11, '#9488f2');
+  fillRound(ctx, cabX + 3, y0 + 6, CAB_LEN + 4, W - 12, 9, '#8073e6');
+  fillRound(ctx, cabX + 5, y0 + 9, 10, W - 18, 5, '#9fd8ff'); // windshield
+  fillRound(ctx, cabX + 7, y0 + 11, 3, (W - 18) * 0.45, 1.5, 'rgba(255,255,255,0.7)');
+  fillRound(ctx, cabX + 18, y0 + 10, CAB_LEN - 18, W - 20, 5, '#9a8ff5'); // roof
+  fillRound(ctx, cabX - 3, y0 + 7, 5, W - 14, 2, '#5a4fa8'); // bumper
+  fillRound(ctx, cabX - 2, y0 + 8, 3, 6, 1.5, '#fff2b3'); // headlights
+  fillRound(ctx, cabX - 2, y0 + W - 14, 3, 6, 1.5, '#fff2b3');
+  fillRound(ctx, cabX + 13, y0 - 2, 5, 5, 2, '#6457c8'); // mirrors
+  fillRound(ctx, cabX + 13, y0 + W - 3, 5, 5, 2, '#6457c8');
   if (sorted) {
-    // done badge on the cab roof
-    const bx = cabX + 23 + (CAB_W - 20) / 2;
-    const by = r.y + r.h / 2;
+    const bx = cabX + 18 + (CAB_LEN - 18) / 2;
     ctx.fillStyle = '#06d6a0';
     ctx.beginPath();
-    ctx.arc(bx, by, 9, 0, Math.PI * 2);
+    ctx.arc(bx, 0, 8, 0, Math.PI * 2);
     ctx.fill();
     ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 2.5;
+    ctx.lineWidth = 2.2;
     ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.moveTo(bx - 4, by);
-    ctx.lineTo(bx - 1, by + 3);
-    ctx.lineTo(bx + 4, by - 3);
+    ctx.moveTo(bx - 3.5, 0);
+    ctx.lineTo(bx - 1, 2.8);
+    ctx.lineTo(bx + 3.5, -2.8);
     ctx.stroke();
     ctx.lineCap = 'butt';
   }
 
-  // cargo bed: rim, inner walls, floor
-  fillRound(ctx, r.x, r.y, r.w, r.h, 12, '#7a6ee0');
-  fillRound(ctx, r.x + 3, r.y + 3, r.w - 6, r.h - 6, 10, '#5d50c2');
-  fillRound(ctx, r.x + 6, r.y + 6, r.w - 12, r.h - 12, 8, '#352d86');
-  // rim highlight along the top edge
-  fillRound(ctx, r.x + 8, r.y + 1.5, r.w - 24, 2, 1, 'rgba(255,255,255,0.25)');
-  // open back (right): the only way in and out
-  fillRound(ctx, r.x + r.w - 9, r.y + 6, 12, r.h - 12, 3, '#2a2370');
+  // cargo bed
+  fillRound(ctx, CARGO.x, CARGO.y, CARGO.w, CARGO.h, 9, '#7a6ee0');
+  fillRound(ctx, CARGO.x + 3, CARGO.y + 3, CARGO.w - 6, CARGO.h - 6, 7, '#5d50c2');
+  fillRound(ctx, CARGO.x + 5, CARGO.y + 5, CARGO.w - 10, CARGO.h - 10, 6, '#352d86');
+  fillRound(ctx, CARGO.x + 7, CARGO.y + 1.2, CARGO.w - 20, 1.8, 1, 'rgba(255,255,255,0.25)');
+  // open back: the only way in and out
+  fillRound(ctx, -8, y0 + 5, 10, W - 10, 3, '#2a2370');
 }
 
 /** a mini cube with a lit top face and shaded side, for a chunky 3D read */
@@ -525,9 +558,7 @@ function cube(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, ro
 /** a full compartment: one solid glossy block */
 function block(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, c: Color): void {
   const [base, light, dark] = PALETTE[c];
-  fillRound(ctx, x, y + 3, w, h - 3, 7, dark);
-  fillRound(ctx, x, y, w, h - 5, 7, base);
-  fillRound(ctx, x + 5, y + 4, w - 10, Math.min(12, h * 0.18), 5, light);
-  ctx.fillStyle = 'rgba(255,255,255,0.12)';
-  ctx.fillRect(x + 5, y + h * 0.35, 4, h * 0.4);
+  fillRound(ctx, x, y + 2, w, h - 2, 5, dark);
+  fillRound(ctx, x, y, w, h - 4, 5, base);
+  fillRound(ctx, x + 3, y + 3, w - 6, Math.min(8, h * 0.18), 3, light);
 }

@@ -7,7 +7,7 @@ const DT = 1 / 60;
 const MAX_TIME = 300;
 
 function choose(game: Game): number {
-  const free = game.freeCapacity();
+  const free = game.freeCapacity() - game.queued();
   if (free <= 0) return -1;
   const cap = game.boxCapacity;
   let best = -1;

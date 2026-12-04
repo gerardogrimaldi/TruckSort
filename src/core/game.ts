@@ -95,16 +95,23 @@ export class Game {
     return (((this.phase + c.off) % 1) + 1) % 1;
   }
 
-  /** cubes on the track, walking out, or queued to leave */
+  /** cubes physically on the belt or stepping out onto it */
   load(): number {
     let n = this.track.length;
     for (const m of this.movers) if (m.kind === 'out') n++;
-    for (const b of this.boxes) n += b.out;
     return n;
   }
 
+  /** room left on the belt right now */
   freeCapacity(): number {
     return this.trackCapacity - this.load();
+  }
+
+  /** cubes tapped out but still waiting in their boxes for room on the belt */
+  queued(): number {
+    let n = 0;
+    for (const b of this.boxes) n += b.out;
+    return n;
   }
 
   /** contiguous same-color cubes on top of a box */
@@ -122,10 +129,6 @@ export class Game {
     return !b.done && b.closing === null;
   }
 
-  private unloading(j: number): boolean {
-    return this.boxes[j].out > 0 || this.movers.some((m) => m.box === j && m.kind === 'out');
-  }
-
   canDump(j: number): boolean {
     return (
       this.status === 'playing' &&
@@ -136,11 +139,14 @@ export class Game {
     );
   }
 
-  /** Send the top color of box j out of its back, one cube at a time (as many as the track can take). */
+  /**
+   * Send the whole top color of box j out of its back, one cube at a time. Cubes that don't fit
+   * wait at the back and go out by themselves as soon as the belt has room.
+   */
   dump(j: number): boolean {
     if (!this.canDump(j)) return false;
     const box = this.boxes[j];
-    const n = Math.min(this.topRun(j), this.freeCapacity());
+    const n = this.topRun(j);
     box.out = n;
     box.nextExit = Math.max(this.time, box.nextExit);
     this.moves++;
@@ -150,7 +156,11 @@ export class Game {
 
   /** Would box j take this cube right now? */
   accepts(j: number, c: Cube): boolean {
-    if (!this.isOpen(j) || this.unloading(j)) return false;
+    if (!this.isOpen(j)) return false;
+    // cubes actively walking out block the back
+    if (this.movers.some((m) => m.box === j && m.kind === 'out')) return false;
+    // tapped cubes waiting to leave: only blocked ones (belt full) let matching cubes merge back in
+    if (this.boxes[j].out > 0 && this.freeCapacity() > 0) return false;
     const cubes = this.boxes[j].cubes;
     if (cubes.length >= this.boxCapacity) return false;
     if (c.origin === j && c.age < 1) return false; // must ride a full lap before coming back home
@@ -182,7 +192,12 @@ export class Game {
         box.nextExit = Math.max(box.nextExit, this.time);
         continue;
       }
-      while (box.out > 0 && this.time >= box.nextExit) {
+      if (box.out > 0 && this.freeCapacity() <= 0) {
+        // belt is full: wait at the back, keep the rhythm once room opens up
+        box.nextExit = Math.max(box.nextExit, this.time);
+        continue;
+      }
+      while (box.out > 0 && this.time >= box.nextExit && this.freeCapacity() > 0) {
         const color = box.cubes.pop()!;
         box.out--;
         box.nextExit += EXIT_GAP;
@@ -215,6 +230,8 @@ export class Game {
       for (let j = 0; j < this.boxes.length; j++) {
         if (!crossed(a, b, this.backs[j]) || !this.accepts(j, cube)) continue;
         const box = this.boxes[j];
+        // a matching cube merging in means this color has a home here: cancel the blocked send
+        box.out = 0;
         box.cubes.push(cube.color);
         this.track.splice(i, 1);
         this.movers.push({ cube, box: j, index: box.cubes.length - 1, kind: 'in', u: 0 });

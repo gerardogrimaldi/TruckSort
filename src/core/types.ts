@@ -37,6 +37,8 @@ export interface BoxState {
   /** seconds since it became sorted (null while open) */
   closing: number | null;
   done: boolean;
+  /** cubes at the bottom of the stack whose color is still covered (always whole blocks) */
+  hidden: number;
 }
 
 export interface LevelDef {
@@ -52,6 +54,8 @@ export interface LevelDef {
   speed: number;
   /** track shape and where each truck is parked */
   layout: Layout;
+  /** blocks start covered; each one shows when the block in front of it leaves */
+  hidden?: boolean;
 }
 
 export type Status = 'playing' | 'won' | 'lost';

@@ -44,7 +44,9 @@ export class Game {
       nextExit: 0,
       closing: null,
       done: false,
+      hidden: 0,
     }));
+    if (L.hidden) for (let j = 0; j < this.boxes.length; j++) this.reveal(j);
     this.track = [];
     this.movers = [];
     this.phase = 0;
@@ -95,6 +97,20 @@ export class Game {
     let n = 0;
     for (let k = u.length - 1; k >= 0 && u[k] === top; k--) n++;
     return n;
+  }
+
+  /**
+   * Show the front color of box j and cover everything behind it. Same-color blocks right behind
+   * the front one show together, since they leave together.
+   */
+  private reveal(j: number): void {
+    const b = this.boxes[j];
+    b.hidden = b.cubes.length - this.topRun(j);
+  }
+
+  /** is cube i of box j still covered? */
+  isHidden(j: number, i: number): boolean {
+    return i < this.boxes[j].hidden;
   }
 
   isOpen(j: number): boolean {
@@ -173,6 +189,8 @@ export class Game {
       while (box.out > 0 && this.time >= box.nextExit && this.freeCapacity() > 0) {
         const color = box.cubes.pop()!;
         box.out--;
+        // the last cube of the front color left: the block behind it is uncovered
+        if (box.hidden > 0 && box.cubes.length <= box.hidden) this.reveal(j);
         box.nextExit += EXIT_GAP;
         const cube: Cube = { id: this.nextId++, color, origin: j, age: 0, off: 0, lat: Math.random() * 1.6 - 0.8 };
         this.movers.push({ cube, box: j, index: box.cubes.length, kind: 'out', u: 0 });

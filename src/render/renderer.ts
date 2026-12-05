@@ -41,6 +41,8 @@ const MUTED = '#9599c4';
 const COLS = 3;
 const ROWS = CUBES / COLS;
 const LID_TIME = 0.3;
+/** the belt's chevrons drift at this fraction of the real belt speed (looks calmer; cubes keep full speed) */
+const CHEVRON_SPEED = 0.35;
 /** half-size of a cube on the belt (about 2-3 across) */
 const BELT_CUBE = BELT_HALF * 0.42;
 
@@ -69,6 +71,8 @@ interface Burst {
 export class Renderer {
   private hits: Hit[] = [];
   private last = 0;
+  private lastPhase = 0;
+  private chevronPhase = 0;
   private game: Game | null = null;
   private bounce: number[] = [];
   private lidStart = new Map<number, number>();
@@ -250,8 +254,12 @@ export class Renderer {
     ctx.lineCap = 'round';
     const step = 30;
     const n = Math.floor(path.length / step);
+    // follow the belt's movement, but slowed down
+    const moved = (((game.phase - this.lastPhase) % 1) + 1) % 1;
+    this.lastPhase = game.phase;
+    this.chevronPhase = (this.chevronPhase + moved * CHEVRON_SPEED) % 1;
     for (let i = 0; i < n; i++) {
-      const t = (game.phase + i / n) % 1;
+      const t = (this.chevronPhase + i / n) % 1;
       const p = path.point(t);
       if (!p.visible) continue;
       const tg = path.tangent(t);
@@ -308,6 +316,10 @@ export class Renderer {
         fillRound(ctx, c.x, c.y, c.w, c.h, 5, '#2e2775');
         const lo = k * CUBES;
         const hi = lo + CUBES;
+        if (game.isHidden(j, lo)) {
+          covered(ctx, c.x + 1, c.y + 1, c.w - 2, c.h - 2, s.angle);
+          continue;
+        }
         let settled = b.cubes.length >= hi;
         for (let i = lo; settled && i < hi; i++) if (b.cubes[i] !== b.cubes[lo] || walking.has(`${j}:${i}`)) settled = false;
         if (settled) {
@@ -552,6 +564,22 @@ function cube(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, ro
   ctx.beginPath();
   ctx.roundRect(-s * 0.7, -s * 0.75, s * 0.9, s * 0.5, s * 0.25);
   ctx.fill();
+  ctx.restore();
+}
+
+/** a block whose color is still a secret: a dark crate with a "?" that stays upright */
+function covered(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, angle: number): void {
+  fillRound(ctx, x, y + 2, w, h - 2, 5, '#1c1850');
+  fillRound(ctx, x, y, w, h - 4, 5, '#4a4290');
+  fillRound(ctx, x + 3, y + 3, w - 6, Math.min(8, h * 0.18), 3, 'rgba(255,255,255,0.12)');
+  ctx.save();
+  ctx.translate(x + w / 2, y + h / 2 - 1);
+  ctx.rotate(-angle);
+  ctx.fillStyle = 'rgba(238,240,255,0.75)';
+  ctx.font = `700 ${Math.round(Math.min(w, h) * 0.6)}px Fredoka, system-ui, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('?', 0, 0);
   ctx.restore();
 }
 

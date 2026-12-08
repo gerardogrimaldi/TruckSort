@@ -54,8 +54,8 @@ export interface LevelDef {
   speed: number;
   /** track shape and where each truck is parked */
   layout: Layout;
-  /** blocks start covered; each one shows when the block in front of it leaves */
-  hidden?: boolean;
+  /** per truck: blocks at the back that start covered (0 = all visible); each shows when the block in front leaves */
+  hiddenBlocks?: number[];
 }
 
 export type Status = 'playing' | 'won' | 'lost';

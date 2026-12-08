@@ -192,6 +192,20 @@ export class Renderer {
     ctx.font = '800 16px system-ui, sans-serif';
     ctx.fillText(`Level ${levelIndex + 1}`, 68, 33);
 
+    // special levels (8, 9, 10 of every set) get a small tag under the level number
+    const tag = game.level.name.split(' · ')[1]
+    if (tag && tag !== 'Breather') {
+      ctx.font = '800 11px system-ui, sans-serif'
+      const w = ctx.measureText(tag.toUpperCase()).width + 18
+      ctx.fillStyle = tag === 'Final' ? '#ff4d6d' : '#ffb703'
+      ctx.beginPath()
+      ctx.roundRect(68 - w / 2, 56, w, 18, 9)
+      ctx.fill()
+      ctx.fillStyle = '#1b1d3a'
+      ctx.fillText(tag.toUpperCase(), 68, 65.5)
+      ctx.font = '800 16px system-ui, sans-serif'
+    }
+
     const cap = game.trackCapacity;
     const used = game.load();
     const frac = Math.min(1, used / cap);

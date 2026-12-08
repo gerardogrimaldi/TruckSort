@@ -46,7 +46,13 @@ export class Game {
       done: false,
       hidden: 0,
     }));
-    if (L.hidden) for (let j = 0; j < this.boxes.length; j++) this.reveal(j);
+    if (L.hiddenBlocks) {
+      for (let j = 0; j < this.boxes.length; j++) {
+        // cover the back blocks, but the front color run is always visible
+        const b = this.boxes[j];
+        b.hidden = Math.min((L.hiddenBlocks[j] ?? 0) * CUBES, b.cubes.length - this.topRun(j));
+      }
+    }
     this.track = [];
     this.movers = [];
     this.phase = 0;
@@ -105,7 +111,7 @@ export class Game {
    */
   private reveal(j: number): void {
     const b = this.boxes[j];
-    b.hidden = b.cubes.length - this.topRun(j);
+    b.hidden = Math.max(0, Math.min(b.hidden, b.cubes.length - this.topRun(j)));
   }
 
   /** is cube i of box j still covered? */

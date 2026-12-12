@@ -9,6 +9,25 @@
       html, body { margin: 0; height: 100%; background: #1b1d2a; overflow: hidden; touch-action: none; }
       canvas { display: block; }
     </style>
+      <!-- install as an app -->
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black" />
+    <meta name="apple-mobile-web-app-title" content="TruckSort" />
+    <script>
+      if ('serviceWorker' in navigator && location.protocol === 'https:') {
+        addEventListener('load', () => {
+          navigator.serviceWorker.register('./sw.js').then(() => navigator.serviceWorker.ready).then((reg) => {
+            const urls = performance.getEntriesByType('resource').map((r) => r.name)
+              .filter((u) => u.startsWith(location.origin) || /fonts\.(googleapis|gstatic)\.com/.test(u));
+            reg.active && reg.active.postMessage({ cache: urls });
+          }).catch(() => {});
+        });
+      }
+    </script>
   </head>
   <body>
     <canvas id="game"></canvas>
